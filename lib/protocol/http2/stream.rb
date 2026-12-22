@@ -279,9 +279,12 @@ module Protocol
 			# Field names must be lowercase tokens; pseudo-header names start with a single colon (RFC 9113 Section 8.2.1, RFC 9110 Section 5.1).
 			VALID_FIELD_NAME = /\A:?[!#$%&'*+\-.^_`|~0-9a-z]+\z/
 			
+			# Connection-specific fields, which must not be used in HTTP/2 (RFC 9113 Section 8.2.2).
+			CONNECTION_SPECIFIC_FIELDS = Set["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"].freeze
+			
 			# Process headers frame and decode the header block.
 			#
-			# The decoded fields are validated: field names must be lowercase tokens, and field values must not contain NUL, CR or LF (RFC 9113 Section 8.2.1). Leading and trailing whitespace is removed from regular field values, but not from pseudo-header values, which must be exact.
+			# The decoded fields are validated: field names must be lowercase tokens, field values must not contain NUL, CR or LF (RFC 9113 Section 8.2.1), and connection-specific fields must not be present (RFC 9113 Section 8.2.2). Leading and trailing whitespace is removed from regular field values, but not from pseudo-header values, which must be exact.
 			#
 			# @parameter frame [HeadersFrame] The headers frame to process.
 			# @returns [Array] The decoded headers.
@@ -464,7 +467,14 @@ module Protocol
 			# @parameter frame [PushPromiseFrame] The push promise frame to receive.
 			def receive_push_promise(frame)
 				promised_stream_id, data = frame.unpack
-				headers = validate_fields(@connection.decode_headers(data))
+				headers = @connection.decode_headers(data)
+				
+				begin
+					headers = validate_fields(headers)
+				rescue HeaderError => error
+					# The promised stream has not been reserved yet, so treat a malformed push promise as a connection error (RFC 9113 Section 5.4.1):
+					raise ProtocolError.new(error.message, Error::PROTOCOL_ERROR)
+				end
 				
 				stream = self.accept_push_promise_stream(promised_stream_id, headers)
 				stream.reserved_remote!
@@ -490,11 +500,22 @@ module Protocol
 						raise HeaderError, "Invalid field value for #{name}!"
 					end
 					
+					if CONNECTION_SPECIFIC_FIELDS.include?(name)
+						raise HeaderError, "Connection-specific field #{name} is not allowed!"
+					end
+					
 					# Pseudo-header values must be exact, e.g. `:status`, so they are left for the caller to validate:
 					if name.start_with?(":")
 						[name, value]
 					else
-						[name, strip_whitespace(value)]
+						value = strip_whitespace(value)
+						
+						# The only value permitted for `te` is `trailers` (RFC 9113 Section 8.2.2):
+						if name == "te" and !value.casecmp?("trailers")
+							raise HeaderError, "Invalid te field value!"
+						end
+						
+						[name, value]
 					end
 				end
 			end

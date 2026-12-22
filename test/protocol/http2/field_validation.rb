@@ -67,6 +67,24 @@ describe Protocol::HTTP2::Stream do
 		end
 	end
 	
+	with "connection-specific fields" do
+		["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"].each do |name|
+			it "rejects #{name}" do
+				expect(exchange(request + [[name, "value"]])).to be == Protocol::HTTP2::STREAM_CLOSED
+			end
+		end
+		
+		it "rejects te with a value other than trailers" do
+			expect(exchange(request + [["te", "gzip"]])).to be == Protocol::HTTP2::STREAM_CLOSED
+		end
+		
+		it "accepts te: trailers" do
+			fields = request + [["te", "trailers"]]
+			
+			expect(exchange(fields)).to be == fields
+		end
+	end
+	
 	with "field values" do
 		["a\0b", "a\rb", "a\nb"].each do |value|
 			it "rejects #{value.inspect}", unique: value.unpack1("H*") do
@@ -106,6 +124,22 @@ describe Protocol::HTTP2::Stream do
 		
 		# The connection is still usable, and the decoder has the entries from the rejected block:
 		expect(exchange(request + [["x-custom", "value"]])).to be == request + [["x-custom", "value"]]
+	end
+	
+	it "treats an invalid push promise as a connection error" do
+		stream = client.create_stream
+		stream.send_headers(request, Protocol::HTTP2::END_STREAM)
+		
+		server_stream = server.create_stream(stream.id)
+		server.read_frame
+		
+		server_stream.send_push_promise([[":method", "GET"], [":scheme", "https"], [":authority", "localhost"], [":path", "/style.css"], ["Invalid", "value"]])
+		
+		expect do
+			client.read_frame
+		end.to raise_exception(Protocol::HTTP2::ProtocolError, message: be =~ /Invalid field name/).and(
+			have_attributes(code: be == Protocol::HTTP2::PROTOCOL_ERROR)
+		)
 	end
 	
 	it "rejects invalid trailers" do

@@ -1,5 +1,9 @@
 # Releases
 
+## Unreleased
+
+  - Validate received header and trailer fields (RFC 9113 Section 8.2.1): field names must be lowercase tokens, and field values must not contain NUL, CR or LF. An invalid field resets the stream with a `HeaderError` rather than reaching the application; previously, names such as `hoſt` (long s) could be mapped onto `host` by Rack adapters. Leading and trailing whitespace is removed from regular field values, as protocol-http1 does. Connection-specific fields (`connection`, `keep-alive`, `proxy-connection`, `transfer-encoding`, `upgrade`, and `te` other than `trailers`) are rejected (RFC 9113 Section 8.2.2).
+
 ## v0.30.0
 
   - Limit the size of received headers and trailers after decompression to 32 KiB, the same as protocol-http1, including 32 bytes for each field. Exceeding it closes the connection with `COMPRESSION_ERROR`. Previously there was no limit, so a small request could use a large amount of memory. To change the limit, specify `Settings::MAXIMUM_HEADER_LIST_SIZE` in the settings.
@@ -7,7 +11,6 @@
 ## v0.29.3
 
   - Fix a stream which is reset while processing a received frame, e.g. because its trailers are malformed, returning to the `half_closed_remote` state or being closed twice. A server could then send a response on a stream which no longer exists, waiting indefinitely for flow control, which allowed a client to accumulate tasks without limit.
-  - Validate received header and trailer fields (RFC 9113 Section 8.2.1): field names must be lowercase tokens, and field values must not contain NUL, CR or LF. An invalid field resets the stream with a `HeaderError` rather than reaching the application; previously, names such as `hoſt` (long s) could be mapped onto `host` by Rack adapters. Leading and trailing whitespace is removed from regular field values, as protocol-http1 does.
 
 ## v0.29.1
 

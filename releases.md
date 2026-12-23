@@ -1,5 +1,9 @@
 # Releases
 
+## Unreleased
+
+  - Limit the size of received headers and trailers after decompression to 32 KiB, the same as protocol-http1, including 32 bytes for each field. Exceeding it closes the connection with `COMPRESSION_ERROR`. Previously there was no limit, so a small request could use a large amount of memory. To change the limit, specify `Settings::MAXIMUM_HEADER_LIST_SIZE` in the settings.
+
 ## v0.29.3
 
   - Fix a stream which is reset while processing a received frame, e.g. because its trailers are malformed, returning to the `half_closed_remote` state or being closed twice. A server could then send a response on a stream which no longer exists, waiting indefinitely for flow control, which allowed a client to accumulate tasks without limit.

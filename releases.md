@@ -1,6 +1,6 @@
 # Releases
 
-## Unreleased
+## v0.30.0
 
   - Limit the size of received headers and trailers after decompression to 32 KiB, the same as protocol-http1, including 32 bytes for each field. Exceeding it closes the connection with `COMPRESSION_ERROR`. Previously there was no limit, so a small request could use a large amount of memory. To change the limit, specify `Settings::MAXIMUM_HEADER_LIST_SIZE` in the settings.
 

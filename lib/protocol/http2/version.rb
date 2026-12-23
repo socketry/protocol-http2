@@ -7,6 +7,6 @@
 module Protocol
 	# @namespace
 	module HTTP2
-		VERSION = "0.29.3"
+		VERSION = "0.30.0"
 	end
 end

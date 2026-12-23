@@ -304,17 +304,18 @@ module Protocol
 				elsif @state == :reserved_remote
 					process_headers(frame)
 					
-					@state = :half_closed_local
+					@state = :half_closed_local unless self.closed?
 				elsif @state == :open
 					process_headers(frame)
 					
-					if frame.end_stream?
+					# The stream may have been reset while processing the headers, in which case it must remain closed:
+					if frame.end_stream? and !self.closed?
 						@state = :half_closed_remote
 					end
 				elsif @state == :half_closed_local
 					process_headers(frame)
 					
-					if frame.end_stream?
+					if frame.end_stream? and !self.closed?
 						close!
 					end
 				elsif self.closed?
@@ -350,7 +351,7 @@ module Protocol
 					
 					process_data(frame)
 					
-					if frame.end_stream?
+					if frame.end_stream? and !self.closed?
 						close!
 					end
 				elsif self.closed?

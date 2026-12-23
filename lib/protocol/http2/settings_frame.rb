@@ -155,11 +155,17 @@ module Protocol
 		
 		# Manages pending settings changes that haven't been acknowledged yet.
 		class PendingSettings
+			# The default maximum size of received headers, after decompression, in bytes.
+			DEFAULT_MAXIMUM_HEADER_LIST_SIZE = 32 * 1024
+			
 			# Initialize with current settings.
 			# @parameter current [Settings] The current settings object.
 			def initialize(current = Settings.new)
 				@current = current
 				@pending = current.dup
+				
+				# The specification has no limit by default, but allows a lower limit to be enforced:
+				@pending.maximum_header_list_size = DEFAULT_MAXIMUM_HEADER_LIST_SIZE
 				
 				@queue = []
 			end

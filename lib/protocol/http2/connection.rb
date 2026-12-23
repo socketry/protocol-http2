@@ -167,7 +167,10 @@ module Protocol
 			# @parameter data [String] The encoded header block data.
 			# @returns [Array] The decoded headers.
 			def decode_headers(data)
-				HPACK::Decompressor.new(data, @decoder, table_size_limit: @local_settings.header_table_size).decode
+				# The remote peer can send headers before it acknowledges the settings, so the pending limit is used:
+				list_size_limit = @local_settings.pending.maximum_header_list_size
+				
+				HPACK::Decompressor.new(data, @decoder, table_size_limit: @local_settings.header_table_size, list_size_limit: list_size_limit).decode
 			end
 			
 			# Streams are identified with an unsigned 31-bit integer.  Streams initiated by a client MUST use odd-numbered stream identifiers; those initiated by the server MUST use even-numbered stream identifiers.  A stream identifier of zero (0x0) is used for connection control messages; the stream identifier of zero cannot be used to establish a new stream.

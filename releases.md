@@ -1,6 +1,6 @@
 # Releases
 
-## Unreleased
+## v0.29.3
 
   - Fix a stream which is reset while processing a received frame, e.g. because its trailers are malformed, returning to the `half_closed_remote` state or being closed twice. A server could then send a response on a stream which no longer exists, waiting indefinitely for flow control, which allowed a client to accumulate tasks without limit.
 

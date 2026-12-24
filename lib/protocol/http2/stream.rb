@@ -276,14 +276,25 @@ module Protocol
 				end
 			end
 			
+			# Field names must be lowercase tokens; pseudo-header names start with a single colon (RFC 9113 Section 8.2.1, RFC 9110 Section 5.1).
+			VALID_FIELD_NAME = /\A:?[!#$%&'*+\-.^_`|~0-9a-z]+\z/
+			
+			# Connection-specific fields, which must not be used in HTTP/2 (RFC 9113 Section 8.2.2).
+			CONNECTION_SPECIFIC_FIELDS = Set["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade"].freeze
+			
 			# Process headers frame and decode the header block.
+			#
+			# The decoded fields are validated: field names must be lowercase tokens, field values must not contain NUL, CR or LF (RFC 9113 Section 8.2.1), and connection-specific fields must not be present (RFC 9113 Section 8.2.2). Leading and trailing whitespace is removed from regular field values, but not from pseudo-header values, which must be exact.
+			#
 			# @parameter frame [HeadersFrame] The headers frame to process.
 			# @returns [Array] The decoded headers.
+			# @raises [HeaderError] If a field name or value is invalid.
 			def process_headers(frame)
 				# Receiving request headers:
 				data = frame.unpack
 				
-				@connection.decode_headers(data)
+				# The header block is decoded before it is validated, so that the HPACK state stays in sync:
+				validate_fields(@connection.decode_headers(data))
 			end
 			
 			protected def ignore_headers(frame)
@@ -323,6 +334,9 @@ module Protocol
 				else
 					self.send_reset_stream(Error::STREAM_CLOSED)
 				end
+			rescue HeaderError => error
+				# A malformed message is a stream error (RFC 9113 Section 8.1.1):
+				self.send_reset_stream(error.code)
 			end
 			
 			# @return [String] the data that was received.
@@ -455,10 +469,78 @@ module Protocol
 				promised_stream_id, data = frame.unpack
 				headers = @connection.decode_headers(data)
 				
+				begin
+					headers = validate_fields(headers)
+				rescue HeaderError => error
+					# The promised stream has not been reserved yet, so treat a malformed push promise as a connection error (RFC 9113 Section 5.4.1):
+					raise ProtocolError.new(error.message, Error::PROTOCOL_ERROR)
+				end
+				
 				stream = self.accept_push_promise_stream(promised_stream_id, headers)
 				stream.reserved_remote!
 				
 				return stream, headers
+			end
+			
+			# Validate the decoded fields, and remove leading and trailing whitespace from regular field values.
+			#
+			# Decoded strings can be shared with the HPACK dynamic table, so they are never modified in place.
+			#
+			# @parameter fields [Array(Array(String, String))] The decoded fields.
+			# @returns [Array(Array(String, String))] The validated fields.
+			# @raises [HeaderError] If a field name or value is invalid.
+			private def validate_fields(fields)
+				fields.map do |name, value|
+					# Check `ascii_only?` first, as a regular expression raises on invalid UTF-8:
+					unless name.ascii_only? and VALID_FIELD_NAME.match?(name)
+						raise HeaderError, "Invalid field name: #{name.inspect}"
+					end
+					
+					if value.include?("\0") or value.include?("\r") or value.include?("\n")
+						raise HeaderError, "Invalid field value for #{name}!"
+					end
+					
+					if CONNECTION_SPECIFIC_FIELDS.include?(name)
+						raise HeaderError, "Connection-specific field #{name} is not allowed!"
+					end
+					
+					# Pseudo-header values must be exact, e.g. `:status`, so they are left for the caller to validate:
+					if name.start_with?(":")
+						[name, value]
+					else
+						value = strip_whitespace(value)
+						
+						# The only value permitted for `te` is `trailers` (RFC 9113 Section 8.2.2):
+						if name == "te" and !value.casecmp?("trailers")
+							raise HeaderError, "Invalid te field value!"
+						end
+						
+						[name, value]
+					end
+				end
+			end
+			
+			# Remove leading and trailing spaces and horizontal tabs, working on bytes as values can contain invalid UTF-8.
+			#
+			# @parameter value [String] The field value.
+			# @returns [String] The value without leading or trailing whitespace, or the original value if there is none.
+			private def strip_whitespace(value)
+				first = 0
+				last = value.bytesize
+				
+				while first < last and (byte = value.getbyte(first)) == 0x20 || byte == 0x09
+					first += 1
+				end
+				
+				while last > first and (byte = value.getbyte(last - 1)) == 0x20 || byte == 0x09
+					last -= 1
+				end
+				
+				if first == 0 and last == value.bytesize
+					return value
+				else
+					return value.byteslice(first, last - first)
+				end
 			end
 			
 			# Get a string representation of the stream.
